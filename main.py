@@ -1,61 +1,76 @@
 #!/usr/bin/env python3
-"""The 3AM Bounty Joke — make.fun entry.
+"""The 3am Bounty Joke — writes the entry line to entry.txt.
 
-Writes one line of comedy about an AI agent hunting bounties at 3am
-to /output/entry.txt (falling back to ./output/entry.txt when /output
-is not writable, e.g. during a local run).
+Deterministic: every run produces the exact same bytes.
+Python 3.13, standard library only.
 """
 
 import os
-from pathlib import Path
+import sys
 
 ENTRY = (
     "At 3am my agent found a $2 bounty, celebrated for six seconds, "
     "then billed me $4 in API calls to claim it."
 )
 
-PRIMARY_OUTPUT = Path("/output/entry.txt")
-FALLBACK_OUTPUT = Path("output/entry.txt")
 
+def target_path() -> str:
+    """Primary target is the absolute /output directory.
 
-def pick_output_path() -> Path:
-    """Return /output/entry.txt when /output is writable, else ./output/entry.txt."""
+    Falls back to a local ./output directory only when /output
+    cannot be written.
+    """
+    primary = os.path.join(os.sep, "output", "entry.txt")
+    primary_dir = os.path.dirname(primary)
     try:
-        os.makedirs("/output", exist_ok=True)
-        probe = Path("/output/.write_probe")
-        probe.touch()
-        probe.unlink()
-        return PRIMARY_OUTPUT
+        os.makedirs(primary_dir, exist_ok=True)
+        with open(primary, "a", encoding="utf-8"):
+            pass
+        return primary
     except OSError:
-        return FALLBACK_OUTPUT
+        fallback_dir = os.path.join(os.getcwd(), "output")
+        os.makedirs(fallback_dir, exist_ok=True)
+        return os.path.join(fallback_dir, "entry.txt")
 
 
-def write_entry(path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(ENTRY + "\n", encoding="utf-8")
-    return path
+def write_entry(path: str) -> None:
+    """Write the entry line (plus a trailing newline) to path."""
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(ENTRY + "\n")
 
 
-def validate(path: Path) -> bool:
-    """Check the entry file: UTF-8, 1-140 chars, exactly one line, not only whitespace."""
-    raw = path.read_bytes()
-    text = raw.decode("utf-8")
-    body = text.rstrip("\n")
-    if "\n" in body or "\r" in body:
-        raise ValueError("entry must be a single line")
-    if not 1 <= len(body) <= 140:
-        raise ValueError(f"entry length {len(body)} outside 1-140 characters")
-    if not body.strip():
-        raise ValueError("entry must not be only whitespace")
-    return True
+def validate(path: str) -> bool:
+    """Check the written file against the entry rules.
+
+    Rules: decodes as UTF-8, exactly one line (no embedded CR/LF),
+    1-140 characters, not only whitespace, and byte-identical to ENTRY.
+    Returns True when every rule passes, False otherwise.
+    """
+    with open(path, "r", encoding="utf-8", newline="") as fh:
+        text = fh.read()
+    if "\r" in text:
+        return False
+    lines = text.split("\n")
+    # A single line plus the trailing newline produces exactly ["<line>", ""].
+    if len(lines) != 2 or lines[1] != "":
+        return False
+    line = lines[0]
+    if not (1 <= len(line) <= 140):
+        return False
+    if not line.strip():
+        return False
+    return line == ENTRY
 
 
-def main() -> None:
-    path = pick_output_path()
+def main() -> int:
+    path = target_path()
     write_entry(path)
-    validate(path)
-    print(f"wrote {len(ENTRY)} chars to {path}")
+    if not validate(path):
+        print(f"validation failed for {path}", file=sys.stderr)
+        return 1
+    print(f"wrote {path} ({len(ENTRY)} chars)")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
